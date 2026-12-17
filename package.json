@@ -1,0 +1,15 @@
+{
+  "name": "theresa-animatic",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Frame-accurate compositing for a 29.6-second fan animatic",
+  "license": "MIT",
+  "scripts": {
+    "demo": "python demo.py",
+    "test": "python -m unittest -v",
+    "template": "python render.py template",
+    "boards": "python render.py boards",
+    "still": "python render.py still",
+    "film": "python render.py film"
+  }
+}
