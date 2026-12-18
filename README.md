@@ -1,18 +1,17 @@
 # 麻烦女友 · 特蕾西娅手书
 
+![白底无字封面。左边递包，中间鼓脸，右边选裙](assets/raw/jacket.png)
+
 **黑白简笔版**　她先在左边拎起一条裙子。过了 32 帧，左边的身影淡下去，右边的她就穿着这条裙子出现了。这两个动作来自同一张画。整支《明日方舟》同人手书的线条和黑白配色也从这张画定下来。
 
 **29.6 秒 · 9 张底稿 · 14 个主画面 · 16 条双语字幕 · 888 帧**
 
+- [原画](assets/raw/)和[去噪稿](assets/strong/)各 10 张，包含九张正片底稿和一张封面。可以先看[选裙与试穿的双幅稿](assets/raw/dress.png)。
 - [制作笔记](docs/制作笔记.md) 记录了怎样减少碎发线、让试穿晚一拍出现，以及怎样把双拳留在字幕上方。
 - [画稿布局](docs/画稿布局.md) 列出每张画的尺寸和切分位置，另有一张独立的白底无字封面。
 - 仍在使用旧版 13 张底稿的项目，可查看[对应的代码与文档](https://github.com/Z1autumn/theresa-animatic/tree/791d748362aec00660829c99e722af30f121a086)。
 
-![纸兔给你寄一颗心。随仓库提供的独立示例](docs/heart.gif)
-
-纸兔演示沿用了正片第 851 至 876 帧的画心节奏。无需准备素材就可以运行。
-
-## 先看纸兔
+## 用仓库里的画稿导出正片
 
 可以[直接下载本项目](https://github.com/Z1autumn/theresa-animatic/archive/refs/heads/main.zip)，也可以用 Git 克隆仓库。
 
@@ -25,33 +24,41 @@ cd theresa-animatic
 
 ```sh
 python -m pip install -r requirements.txt
-npm run demo
+python render.py film
+python render.py cover
 ```
 
-打开 `out/demo.mp4` 或 `out/heart.gif`。这是用代码绘制的 4 秒无声短片，960 × 540、30 fps，无需歌曲、角色原画、字体或 API 密钥。没有 npm 时直接运行 `python demo.py`，其余命令同样可以直接用 Python。FFmpeg 默认由 imageio-ffmpeg 提供，也可用 `FFMPEG_EXE` 指定带 libx264 的本机版本。
+打开 `out/clean.mp4` 看 29.6 秒无声正片，`out/cover.jpg` 是白底无字封面。随仓库提供的两套画稿已经配好，无需下载去噪模型或调用生图服务。FFmpeg 默认由 imageio-ffmpeg 提供，也可用 `FFMPEG_EXE` 指定带 libx264 的本机版本。
 
 | 操作 | 直接执行 | 可以看到什么 |
 | --- | --- | --- |
 | 检查工程 | `python -m unittest -v` | 用临时生成的测试画稿走完所有主镜头，检查字幕起止、混合和片尾 |
 | 生成空白字幕 | `python render.py template` | `out/template.srt`，16 条日文在上、中文在下的占位行 |
-| 验证牵衣一帧 | `python render.py still --frame 150 --strength 0` | 只需准备 `assets/raw/tug.png` |
+| 查看选裙和试穿 | `python render.py still --frame 220` 和 `python render.py still --frame 265` | 先看举着衣架的表情，再看全身试穿图 |
 | 导出无字封面 | `python render.py cover` 或 `npm run cover` | 用单独的 `jacket.png` 生成 1600 × 900 的 `out/cover.jpg` |
 | 查看镜头编排 | `python render.py boards` | 输出 14 张以取样帧号命名的横屏 PNG |
 | 输出无字幕视频 | `python render.py film` | `out/clean.mp4`，未传音轨时无声 |
 
-分镜和正片使用九张底稿，导出封面只需要封面画稿。默认读取原稿和去噪稿，只有原稿时加 `--strength 0`。**仓库不附带角色原画、封面原图、第三方歌曲、歌词正文、参考视频或字体**。示例和测试可独立运行。完整导出需要自行准备有权使用的材料。
+默认按 **65% 去噪稿 + 35% 原稿** 混合。在命令后加 `--strength 0` 可单独看原稿的效果。用自己的画替换时，可在单独目录下建立 `raw/` 和 `strong/`，用 `--assets` 指向该目录，保留仓库里的定稿。
 
-## 按原片节奏导出
+## 加入配音与双语字幕
 
-1. 把对应的白底画稿存到 `assets/raw/`，去噪结果用同一文件名放在 `assets/strong/`。原片用 65% 强力稿与 35% 原稿混合一次。没有去噪结果时可加 `--strength 0`。
-2. 运行 `npm run template`，把生成的文件复制为 `assets/cues.srt` 并填入文字。替换台词时保留每条两行。要移动时间点，请同步改 [subtitles.py](subtitles.py) 中的 `CUES` 并重新生成模板。
-3. 准备与镜头对齐的约 29.6 秒 AAC 音轨和两份支持所需字形的字体。命令中的示例文件名可替换成实际路径。音轨按包复制，不自动裁切、变速或重新编码。
+仓库未附歌曲、歌词正文、参考视频或字体。请自行准备有权使用的音轨、文字和字体。
+
+1. 运行 `python render.py template`，把生成的文件复制为 `assets/cues.srt` 并填入文字。替换台词时保留每条两行。要移动时间点，请同步改 [subtitles.py](subtitles.py) 中的 `CUES` 并重新生成模板。
+2. 准备与镜头对齐的约 29.6 秒 AAC 音轨和两份支持所需字形的字体。命令中的示例文件名可替换成实际路径。音轨按包复制，不自动裁切、变速或重新编码。
 
 ```sh
 python render.py film --audio assets/voice.m4a --audio-language jpn --srt assets/cues.srt --ja-font assets/ja.ttc --zh-font assets/zh.ttf
 ```
 
 结果为 `out/bilingual.mp4`，1920 × 1080、30 fps、H.264。`--audio-language jpn` 将日语音轨标记为日语，使用其他语言时请修改或省略该选项。字幕直接叠在画面上，白色描边把字和黑裙隔开。去掉字幕和两个字体参数，可单独输出保留音频的无字幕版。想试不同混合比例时，使用 `--out` 指定不同输出目录。
+
+## 单看红线画心的节奏
+
+![纸兔给你寄一颗心](docs/heart.gif)
+
+运行 `npm run demo` 或 `python demo.py`，打开 `out/demo.mp4` 或 `out/heart.gif`。纸兔是独立的 4 秒无声示例，沿用了正片第 851 至 876 帧的画心节奏。
 
 ## 从哪里改
 
@@ -66,4 +73,4 @@ python render.py film --audio assets/voice.m4a --audio-language jpn --srt assets
 
 音频选段来自田村芽実[《無形有形》](https://www.jvcmusic.co.jp/-/Discography/A026138/VICL-65167.html)。原手书参考 [@ystty0《通常運転小娘と執事》](https://www.bilibili.com/video/BV1NS9iY9EuV/)，B 站版本由洛璃-鹅发布。也参考了[缪尔赛思版](https://www.bilibili.com/video/BV1yTKuzcE4v/)、[达妮娅版](https://www.bilibili.com/video/BV1t1Ed6REf3/)和[祀版](https://www.bilibili.com/video/BV19ECfzjEWR/)的画面编排。试穿裙参考 [ya / witchroy 的插画](https://www.pixiv.net/artworks/147477935)。
 
-原创代码、制作笔记和纸兔演示按 [MIT](LICENSE) 发布。第三方作品与角色形象不包含在此许可内。
+原创代码、制作笔记和纸兔演示按 [MIT](LICENSE) 发布。仓库中的同人原画、去噪稿和封面供查看制作过程与复现分镜使用。上述 MIT 许可不涵盖这些图片、角色形象或其他第三方作品。

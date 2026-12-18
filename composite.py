@@ -383,8 +383,8 @@ def plate(index):
     if index == 4:
         return portrait("dress", 0, 598, 1095)
     if index == 5:
-        b = portrait("dress", 1, 1358, 918, 8, frame=lighten(plate(4), 0.42))
-        for x, y, z in ((1061, 369, 19), (1098, 328, 10), (1667, 512, 16)):
+        b = portrait("dress", 1, 1400, 1052, 14, frame=lighten(plate(4), 0.42))
+        for x, y, z in ((1062, 428, 19), (1104, 381, 10), (1754, 582, 16)):
             _shape(
                 b,
                 (x, y),

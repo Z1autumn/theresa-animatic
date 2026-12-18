@@ -11,6 +11,20 @@ import subtitles as s
 
 
 class ProductionTests(unittest.TestCase):
+    def test_bundled_art(self):
+        root = Path(__file__).resolve().parent / "assets"
+        c.configure(root)
+        self.addCleanup(c.configure, "assets")
+        for name in (*c.ASSETS, "jacket"):
+            with self.subTest(sheet=name):
+                self.assertEqual(c.native(name).shape[2], 3)
+        # The new try-on pose should fill the right side without clipping either end.
+        right = c.art(265)[:, 1030:]
+        ink = np.where(right.min(axis=(1, 2)) < 160)[0]
+        self.assertGreater(ink[0], 0)
+        self.assertLess(ink[-1], c.H - 1)
+        self.assertGreater(ink[-1] - ink[0], 1000)
+
     def test_timing(self):
         self.assertEqual(c.TOTAL, 888)
         self.assertEqual(len(c.BOARDS), 14)
