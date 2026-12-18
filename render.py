@@ -3,12 +3,48 @@
 import argparse
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import cv2
 
 import composite as c
 from demo import ffmpeg_exe
 from subtitles import CUES, Captions, write_template
+
+
+def cover(path):
+    """白底无字封面来自一张完整画稿。先在原尺寸混合，再缩为 16:9。"""
+    path.parent.mkdir(exist_ok=True, parents=True)
+    cmd = [ffmpeg_exe(), "-v", "error", "-y"]
+    if c.STRENGTH:
+        cmd.extend(["-i", str(c.ROOT / "strong" / "jacket.png")])
+    cmd.extend(["-i", str(c.ROOT / "raw" / "jacket.png")])
+    layers = (
+        "[0:v]format=gbrp[a];[1:v]format=gbrp[b];"
+        f"[a][b]blend=all_mode=normal:all_opacity={c.STRENGTH},"
+        if c.STRENGTH
+        else "[0:v]format=gbrp,"
+    )
+    with TemporaryDirectory(dir=path.parent) as tmp:
+        jpg = Path(tmp) / "cover.jpg"
+        cmd.extend(
+            [
+                "-filter_complex",
+                layers + "scale=1600:900:flags=lanczos,format=yuvj444p",
+                "-frames:v",
+                "1",
+                "-q:v",
+                "1",
+                "-update",
+                "1",
+                str(jpg),
+            ]
+        )
+        subprocess.run(cmd, check=True)
+        if c.read(jpg).shape != (900, 1600, 3):
+            raise RuntimeError("封面尺寸校验未通过")
+        jpg.replace(path)
+    print(path)
 
 
 def frames(captions=None):
@@ -26,7 +62,7 @@ def frames(captions=None):
         yield buf
 
 
-def encode(path, audio=None, captions=None):
+def encode(path, audio=None, captions=None, audio_language=None):
     path.parent.mkdir(exist_ok=True, parents=True)
     tmp = path.with_suffix(".part.mp4")
     cmd = [
@@ -93,10 +129,12 @@ def encode(path, audio=None, captions=None):
         "bt709",
         "-map_metadata",
         "-1",
-        "-movflags",
-        "+faststart",
-        str(tmp),
+        "-metadata",
+        "title=麻烦女友 · 特蕾西娅手书",
     ]
+    if audio and audio_language:
+        cmd += ["-metadata:s:a:0", f"language={audio_language}"]
+    cmd += ["-movflags", "+faststart", str(tmp)]
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, bufsize=2**23) as proc:
         for data in frames(captions):
             proc.stdin.write(data)
@@ -120,13 +158,14 @@ def encode(path, audio=None, captions=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("task", choices=("template", "boards", "film", "still"))
+    ap.add_argument("task", choices=("template", "boards", "film", "still", "cover"))
     ap.add_argument("--assets", type=Path, default=Path("assets"))
     ap.add_argument("--out", type=Path, default=Path("out"))
     ap.add_argument(
         "--strength", type=float, default=0.65, help="强力档权重。设为 0 可只用原稿"
     )
     ap.add_argument("--audio", type=Path, help="与剪辑对齐的 AAC/M4A，省略时为无声")
+    ap.add_argument("--audio-language", help="音轨的三字母语言代码，如日语 jpn")
     ap.add_argument("--srt", type=Path)
     ap.add_argument("--ja-font", type=Path)
     ap.add_argument("--zh-font", type=Path)
@@ -136,6 +175,9 @@ def main():
         write_template(a.out / "template.srt")
         return
     c.configure(a.assets, a.strength)
+    if a.task == "cover":
+        cover(a.out / "cover.jpg")
+        return
     if not 0 <= a.frame < c.TOTAL:
         ap.error("帧号需在 0 到 887 之间")
     if any((a.srt, a.ja_font, a.zh_font)) and not all((a.srt, a.ja_font, a.zh_font)):
@@ -143,7 +185,19 @@ def main():
     sub = Captions(a.srt, a.ja_font, a.zh_font) if a.srt else None
     a.out.mkdir(exist_ok=True, parents=True)
     if a.task == "film":
-        encode(a.out / ("bilingual.mp4" if sub else "clean.mp4"), a.audio, sub)
+        if a.audio_language is not None and (
+            not a.audio
+            or len(a.audio_language) != 3
+            or not a.audio_language.isascii()
+            or not a.audio_language.isalpha()
+        ):
+            ap.error("--audio-language 需要音轨和三字母语言代码")
+        encode(
+            a.out / ("bilingual.mp4" if sub else "clean.mp4"),
+            a.audio,
+            sub,
+            a.audio_language.lower() if a.audio_language else None,
+        )
         return
     points = c.BOARDS if a.task == "boards" else [(a.frame, "still")]
     for n, label in points:

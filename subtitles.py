@@ -120,19 +120,13 @@ class Captions:
         if b"Bold" in variants:
             zh.set_variation_by_name("Bold")
         self.labels = [_label(i, jp, cn, ja, zh) for i, (jp, cn) in enumerate(pairs)]
-        y = np.arange(817, 1080, dtype="float32")
-        q = np.clip((y - 817.0) / 116, 0, 1)
-        self.wash = (0.68 * q * q * (3.0 - 2 * q))[:, None, None]
 
     def paint(self, bgr, n):
         """在 1920×1080 的 uint8 BGR 帧上原地叠字。帧号从 0 开始。"""
         if bgr.shape != (1080, 1920, 3) or bgr.dtype != np.uint8:
             raise ValueError("字幕需要 1920×1080 的 uint8 BGR 画面")
         i = next((k for k, (a, b) in enumerate(CUES) if a <= n < b), -1)
-        # 递包、牵衣、握拳和片尾保留底部细节。其余镜头在台词间隙也保留渐变。
-        if n < 826 and i not in (0, 2, 14):
-            bottom = bgr[817:]
-            bottom[:] = np.rint(bottom + (255.0 - bottom) * self.wash).astype("uint8")
+        # 只在文字处叠加白色描边，保留外套和裙摆的黑色剪影。
         if i < 0:
             return
         layer = self.labels[i]

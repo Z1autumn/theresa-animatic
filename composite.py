@@ -1,6 +1,7 @@
 """从两套同尺寸画稿装配 14 个关键画面。所有帧号从 0 开始，区间左闭右开。"""
 
 import functools
+from bisect import bisect_right
 from math import cos, sin
 from pathlib import Path
 
@@ -10,21 +11,9 @@ import numpy as np
 W, H, FPS, TOTAL = 1920, 1080, 30, 888
 ROOT = Path("assets")
 STRENGTH = 0.65
-ASSETS = (
-    "bag",
-    "wait",
-    "tug",
-    "attitude",
-    "choices",
-    "dress",
-    "faces",
-    "chef",
-    "dishes",
-    "pat",
-    "glove",
-    "turn",
-    "order",
-)
+# 切分列是右侧画面的第一列。其余三张画稿按整幅或局部使用。
+SPLITS = {"intro": 710, "wink": 768, "dress": 811, "menu": 768, "pat": 768, "end": 738}
+ASSETS = (*SPLITS, "tug", "dishes", "glove")
 BOARDS = [
     (48, "帮我拿包"),
     (97, "走慢一点"),
@@ -56,7 +45,7 @@ def configure(root, strength=0.65):
     if not 0 <= strength <= 1:
         raise ValueError("strength 必须在 0 到 1 之间")
     ROOT, STRENGTH = Path(root), strength
-    for fn in (native, cover, sprite, shape, plate):
+    for fn in (native, plate):
         fn.cache_clear()
 
 
@@ -84,14 +73,15 @@ def native(name):
     return mix(a, read(ROOT / "strong" / (name + ".png")), STRENGTH)
 
 
-def cel(n, j):
-    if n in ("turn", "order"):
-        return native(n)
-    if n != "pat" or j not in (0, 3):
-        raise ValueError((n, j))
-    a = native("pat")
-    h, w = a.shape[:2]
-    return a[: h // 2 - 3, : w // 2 - 3] if j == 0 else a[h // 2 + 3 :, w // 2 + 3 :]
+def part(name, side):
+    """从一张双幅稿取出一个动作，0 表示左，1 表示右。"""
+    if side not in (0, 1):
+        raise ValueError("画稿分区只接受 0 或 1")
+    a = native(name)
+    cut = SPLITS[name]
+    if cut >= a.shape[1]:
+        raise ValueError(f"{name}.png 宽度不足，请核对 SPLITS 中的切分列")
+    return a[:, :cut] if side == 0 else a[:, cut:]
 
 
 _u = np.linspace(0.0, 1.0, 49)[:, None]
@@ -145,11 +135,8 @@ def new():
     return np.full((H, W, 3), 255, np.uint8)
 
 
-# Use an outside flood matte so the blank interiors of hair and white dresses
-# occlude the drawings behind them. Only used to composite the video.
-@functools.lru_cache(30)
-def sprite(n, j=0):
-    art = cel(n, j)
+def outside_mask(art):
+    """叠放点菜稿时只去掉画面外部的白底，保留白色的头发与纸张。"""
     h, w = art.shape[:2]
     x = np.broadcast_to(np.arange(w, dtype=np.float32), (h, w))
     dark = (np.min(art, axis=2) < 218).astype("uint8") * 255
@@ -167,11 +154,10 @@ def sprite(n, j=0):
     matte = ((flood[3:-3, 3:-3] != 120) * 255).astype("uint8")
     matte = cv2.dilate(matte, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
     alpha = cv2.GaussianBlur(matte, (5, 5), 0.95).astype("float32") / 255.0
-    if n != "turn":
-        for a, edge in [(x, dark[:, :2]), (w - 1 - x, dark[:, -2:])]:
-            if np.count_nonzero(edge):
-                alpha *= smooth(a, 0, w * 0.055)
-    return art, alpha
+    for a, edge in [(x, dark[:, :2]), (w - 1 - x, dark[:, -2:])]:
+        if np.count_nonzero(edge):
+            alpha *= smooth(a, 0, w * 0.055)
+    return alpha
 
 
 def blit(dst, art, alpha, left, top, opacity=1):
@@ -193,31 +179,27 @@ def blit(dst, art, alpha, left, top, opacity=1):
     )
 
 
-@functools.lru_cache(30)
-def shape(n, j, h, tail, tilt):
-    art, a = sprite(n, j)
-    w = round(h * art.shape[1] / art.shape[0])
+def portrait(name, side, cx, h, top=0, tail=0, falloff=0, *, frame=None, cutout=False):
+    """按高度等比缩放。cx 为中心横坐标，传 None 时贴紧画布右沿。"""
+    a = part(name, side)
+    w = round(h * a.shape[1] / a.shape[0])
+    if frame is None:
+        frame = new()
     v = cv2.resize(
-        art,
-        (w, h),
-        interpolation=cv2.INTER_AREA if h < art.shape[0] else cv2.INTER_CUBIC,
+        a, (w, h), interpolation=cv2.INTER_AREA if h <= a.shape[0] else cv2.INTER_CUBIC
     )
-    mask = cv2.resize(a, (w, h), interpolation=cv2.INTER_LINEAR)
+    alpha = (
+        cv2.resize(outside_mask(a), (w, h)) if cutout else np.ones((h, w), "float32")
+    )
     if tail:
-        mask *= 1.0 - smooth(np.arange(h, dtype="float32")[:, None], h - tail, h - 2)
-    if tilt:
-        t = cv2.getRotationMatrix2D((w / 2, h / 2), tilt, 1.0)
-        t[:, 2] += 110
-        v = cv2.warpAffine(
-            v, t, (w + 220, h + 220), flags=cv2.INTER_CUBIC, borderValue=(255, 255, 255)
+        bottom = h - (2 if cutout else 3)
+        alpha *= 1.0 - smooth(np.arange(h, dtype="float32")[:, None], h - tail, bottom)
+    if falloff:
+        alpha *= 1.0 - smooth(
+            np.arange(w, dtype="float32")[None, :], w - falloff, w - 2
         )
-        mask = cv2.warpAffine(mask, t, (w + 220, h + 220), flags=cv2.INTER_LINEAR)
-    return v, mask
-
-
-def put(b, n, j, cx, top, h, opacity=1.0, tail=0, tilt=0):
-    v, mask = shape(n, j, h, tail, tilt)
-    blit(b, v, mask, cx - v.shape[1] / 2, top - (110 if tilt else 0), opacity)
+    blit(frame, v, alpha, W - w if cx is None else cx - w / 2, top)
+    return frame
 
 
 def lighten(bg, amount):
@@ -338,29 +320,38 @@ def course(b, j, refuse=True, opacity=1.0):
         )
 
 
-def finish(b, heart=1.0):
-    # The original cel's red cord at left joins the gloved hand on a single line.
+def finish():
+    """把手套上的线接到回眸原画的红色线头，心形按帧另画。"""
+    b = portrait("end", 1, None, 1325, 8)
     scale = 1.72
     hand = native("glove")[898:1440, 815:1086][:, ::-1].copy()
+    if hand.shape[:2] != (542, 271):
+        raise ValueError("glove.png 无法截取完整手套，请核对画稿尺寸")
     w, h = round(hand.shape[1] * scale), round(hand.shape[0] * scale)
-    a = cv2.resize(hand, (w, h), interpolation=cv2.INTER_CUBIC)
     top = round(678 - (1241 - 898) * scale)
-    b[top : min(H, top + h), :w] = a[: min(H - top, h)]
-    tall = 1332
-    left = W - round(0.75 * tall)
-    y0 = 8
-    put(b, "turn", 0, left + (W - left) / 2, y0, tall)
-    end = y0 + 702 * tall / 1448
+    b[top : top + h, :w] = cv2.resize(hand, (w, h), interpolation=cv2.INTER_CUBIC)
+
+    # 只找右侧原稿最先出现的一段红线，取相邻几列的中位数以减小锯齿的影响。
+    blue, green, red = cv2.split(b[:, 800:])
+    yy, xx = np.where((red > 172) & (green < 117) & (blue < 117))
+    if not xx.size:
+        raise ValueError("end.png 右半幅未找到红线，请检查线头的颜色和位置")
+    x = 800 + int(xx.min()) + 4
+    y = round(float(np.median(yy[xx < xx.min() + 9])))
     p = C(
         (w - 2, 678),
         (572, 714),
         (607, 636),
         (673, 636),
         (775, 636),
-        (799, 602),
-        (left + 1, end),
+        (x - 98, y + 14),
+        (x + 2, y),
     )
     accent(b, p, 1.0, 2.9, (9, 6, 245))
+    return b
+
+
+def draw_heart(b, heart):
     hpath = C(
         (671, 636),
         (650, 611),
@@ -379,107 +370,21 @@ def finish(b, heart=1.0):
     accent(b, hpath, 0.99, 2.9, (9, 6, 245), heart)
 
 
-@functools.lru_cache(1)
-def cover():
-    # The front cover layer only. Keep the original star ornaments, fingers,
-    # surrounding typography and the other shot sharing this sheet.
-    b = native("choices").copy()
-    x, y = 1196, 465
-    margin = np.array(
-        [
-            (1248, 480),
-            (1271, 473),
-            (1369, 470),
-            (1371, 518),
-            (1363, 549),
-            (1366, 580),
-            (1362, 590),
-            (1355, 597),
-            (1357, 606),
-            (1356, 623),
-            (1361, 636),
-            (1356, 645),
-            (1343, 649),
-            (1339, 657),
-            (1334, 660),
-            (1314, 665),
-            (1240, 664),
-            (1235, 640),
-            (1219, 635),
-            (1199, 629),
-            (1199, 597),
-            (1213, 579),
-            (1231, 566),
-            (1244, 550),
-            (1245, 517),
-            (1239, 500),
-            (1239, 483),
-        ],
-        np.int32,
-    )
-    stock = np.zeros((205, 182), np.uint8)
-    cv2.fillPoly(stock, [margin - (x, y)], 255)
-    matte = cv2.GaussianBlur(stock, (3, 3), 0.65).astype("float32") / 255.0
-    label = np.full((205, 182, 3), (252, 252, 253), np.uint8)
-    emblem = cv2.resize(native("chef"), (149, 186), interpolation=cv2.INTER_AREA)
-    # Center printed art beneath MENU, with the ear tips clear of the M.
-    label[13:199, 20:169] = np.minimum(label[13:199, 20:169], emblem)
-    if np.any((matte[13:199, 20:169] < 0.98) & (emblem.min(2) < 190)):
-        raise ValueError(
-            "厨师图案超出封面可印区域。请增加图案四周的留白，或调整 cover() 中的印刷区域。"
-        )
-    blit(b, label, matte, x, y)
-    return b
-
-
-def portrait(name, side, cx, h, top=0, tail=0, falloff=0):
-    a = cover() if name == "choices" else native(name)
-    if side != 2:
-        mid = {"bag": 777, "attitude": 790, "choices": 786}[name]
-        a = a[:, :mid] if side == 0 else a[:, mid:]
-    w = round(h * a.shape[1] / a.shape[0])
-    frame = new()
-    v = cv2.resize(
-        a, (w, h), interpolation=cv2.INTER_AREA if h <= a.shape[0] else cv2.INTER_CUBIC
-    )
-    alpha = np.ones((h, w), "float32")
-    if tail:
-        alpha *= 1.0 - smooth(np.arange(h, dtype="float32")[:, None], h - tail, h - 3)
-    if falloff:
-        alpha *= 1.0 - smooth(
-            np.arange(w, dtype="float32")[None, :], w - falloff, w - 2
-        )
-    blit(frame, v, alpha, cx - w / 2, top)
-    return frame
-
-
-def place(b, part, center, height, top):
-    w = round(part.shape[1] * height / part.shape[0])
-    v = cv2.resize(
-        part,
-        (w, height),
-        interpolation=cv2.INTER_CUBIC if height > part.shape[0] else cv2.INTER_AREA,
-    )
-    x = center - w // 2
-    b[top : min(H, top + height), x : x + w] = v[: H - top]
-
-
 @functools.lru_cache(15)
 def plate(index):
     if index == 0:
-        return portrait("bag", 0, 905, 923, 15, 63)
+        return portrait("intro", 0, 905, 927, 13, 53)
     if index == 1:
-        return portrait("wait", 2, 1094, 1194, 6, 0, 94)
+        return portrait("intro", 1, 1070, 1165, 6, 0, 90)
     if index == 2:
         return cv2.resize(native("tug"), (W, H), interpolation=cv2.INTER_CUBIC)
     if index == 3:
-        return portrait("attitude", 0, 938, 1118, 9)
+        return portrait("wink", 0, 938, 1118, 9)
     if index == 4:
-        return portrait("choices", 0, 936, 1095, 0)
+        return portrait("dress", 0, 598, 1095)
     if index == 5:
-        b = new()
-        place(b, native("dress")[:, 811:], 954, 872, 7)
-        for x, y, z in ((672, 369, 19), (709, 328, 10), (1247, 512, 16)):
+        b = portrait("dress", 1, 1358, 918, 8, frame=lighten(plate(4), 0.42))
+        for x, y, z in ((1061, 369, 19), (1098, 328, 10), (1667, 512, 16)):
             _shape(
                 b,
                 (x, y),
@@ -490,57 +395,46 @@ def plate(index):
             )
         return b
     if index == 6:
-        return portrait("choices", 1, 916, 1098, 6)
+        return portrait("menu", 0, 920, 1098, 6)
     if index == 7:
-        b = lighten(plate(6), 0.22)
-        put(b, "order", 0, 1331, 14, 868, 1.0)
-        return b
+        return portrait(
+            "menu",
+            1,
+            1331,
+            868,
+            14,
+            tail=18,
+            frame=lighten(plate(6), 0.22),
+            cutout=True,
+        )
     if index == 8:
-        return portrait("attitude", 1, 935, 954, 8, 98)
-    if index in (9, 10):
-        b = new()
-        put(b, "pat", 0, 557, 20, 1180, 1 if index == 9 else 0.49)
-        if index == 10:
-            put(b, "pat", 3, 1490, 0, 1250, 1)
-        return b
+        return portrait("pat", 0, 549, 1115, 16)
+    if index == 9:
+        return portrait("pat", 1, None, 1204, frame=lighten(plate(8), 0.49))
+    if index == 10:
+        return portrait("end", 0, 982, 1152, 4)
     if index == 11:
-        b = new()
-        place(b, native("faces")[:, :747], 950, 1152, 4)
-        return b
+        return portrait("wink", 1, 932, 856, 10, 16)
+    if index == 12:
+        return finish()
     raise ValueError(index)
 
 
 def art(n):
-    if n < 72:
-        return plate(0)
-    if n < 135:
-        return plate(1)
-    if n < 171:
-        return plate(2)
-    if n < 202:
-        return plate(3)
-    if n < 234:
-        return plate(4)
-    if n < 279:
-        return plate(5)
-    if n < 499:
-        b = plate(6).copy()
+    if not 0 <= n < TOTAL:
+        raise ValueError(f"帧号需在 0 到 {TOTAL - 1} 之间")
+    index = bisect_right(CUTS, n) - 1
+    base = plate(index)
+    if index == 6:
+        b = base.copy()
         for i, (st, decline) in enumerate(DISHES):
             if n >= st:
                 course(b, i, n >= decline)
         return b
-    if n < 602:
-        return plate(7)
-    if n < 642:
-        return plate(9)
-    if n < 684:
-        return plate(10)
-    if n < 745:
-        return plate(11)
-    if n < 804:
-        return plate(8)
-    if n < 826:
-        return lighten(plate(8), 1.0 - 0.91 * smooth(n, 803, 817))
-    b = new()
-    finish(b, smooth(n, 851, 876))
-    return b
+    if index == 11 and n >= 804:
+        return lighten(base, 1.0 - 0.91 * smooth(n, 803, 817))
+    if index == 12:
+        b = base.copy()
+        draw_heart(b, smooth(n, 851, 876))
+        return b
+    return base

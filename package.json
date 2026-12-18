@@ -9,6 +9,7 @@
     "test": "python -m unittest -v",
     "template": "python render.py template",
     "boards": "python render.py boards",
+    "cover": "python render.py cover",
     "still": "python render.py still",
     "film": "python render.py film"
   }
