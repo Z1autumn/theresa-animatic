@@ -62,7 +62,7 @@ def frames(captions=None):
         yield buf
 
 
-def encode(path, audio=None, captions=None, audio_language=None):
+def encode(path, audio=None, captions=None, audio_language=None, poster=None):
     path.parent.mkdir(exist_ok=True, parents=True)
     tmp = path.with_suffix(".part.mp4")
     cmd = [
@@ -84,48 +84,57 @@ def encode(path, audio=None, captions=None, audio_language=None):
     if audio:
         if not audio.is_file():
             raise FileNotFoundError(audio)
+        cmd += ["-i", str(audio)]
+    if poster:
+        if not poster.is_file():
+            raise FileNotFoundError(poster)
+        with poster.open("rb") as fh:
+            if fh.read(3) != b"\xff\xd8\xff":
+                raise ValueError(f"请使用 JPEG 封面：{poster}")
+        cmd += ["-f", "image2", "-pattern_type", "none", "-i", str(poster)]
+    cmd += ["-map", "0:v:0"]
+    if audio:
+        cmd += ["-map", "1:a:0", "-c:a", "copy"]
+    if poster:
+        # 封面按原样写入 MP4 的封面字段，不占用正片的帧。
         cmd += [
-            "-i",
-            str(audio),
             "-map",
-            "0:v:0",
-            "-map",
-            "1:a:0",
-            "-c:a",
+            "2:v:0" if audio else "1:v:0",
+            "-c:v:1",
             "copy",
+            "-disposition:v:1",
+            "attached_pic",
         ]
-    else:
-        cmd += ["-an"]
     cmd += [
-        "-vf",
+        "-filter:v:0",
         "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
-        "-c:v",
+        "-c:v:0",
         "libx264",
-        "-preset",
+        "-preset:v:0",
         "slow",
-        "-tune",
+        "-tune:v:0",
         "animation",
-        "-threads",
+        "-threads:v:0",
         "4",
-        "-crf",
+        "-crf:v:0",
         "11",
-        "-profile:v",
+        "-profile:v:0",
         "high",
-        "-level:v",
+        "-level:v:0",
         "4.1",
-        "-refs",
+        "-refs:v:0",
         "4",
-        "-bf",
+        "-bf:v:0",
         "3",
-        "-g",
+        "-g:v:0",
         "90",
-        "-force_key_frames",
+        "-force_key_frames:v:0",
         ",".join(f"{n / c.FPS:.6f}" for n in sorted(set(c.CUTS) | {356, 423})),
-        "-colorspace",
+        "-colorspace:v:0",
         "bt709",
-        "-color_primaries",
+        "-color_primaries:v:0",
         "bt709",
-        "-color_trc",
+        "-color_trc:v:0",
         "bt709",
         "-map_metadata",
         "-1",
@@ -166,6 +175,13 @@ def main():
     )
     ap.add_argument("--audio", type=Path, help="与剪辑对齐的 AAC/M4A，省略时为无声")
     ap.add_argument("--audio-language", help="音轨的三字母语言代码，如日语 jpn")
+    posters = ap.add_mutually_exclusive_group()
+    posters.add_argument(
+        "--cover",
+        type=Path,
+        help="嵌入指定 JPEG，默认使用素材目录下的 cover.jpg（若存在）",
+    )
+    posters.add_argument("--no-cover", action="store_true", help="导出不带封面的 MP4")
     ap.add_argument("--srt", type=Path)
     ap.add_argument("--ja-font", type=Path)
     ap.add_argument("--zh-font", type=Path)
@@ -185,6 +201,10 @@ def main():
     sub = Captions(a.srt, a.ja_font, a.zh_font) if a.srt else None
     a.out.mkdir(exist_ok=True, parents=True)
     if a.task == "film":
+        poster = a.cover
+        default = a.assets / "cover.jpg"
+        if not a.no_cover and poster is None and default.is_file():
+            poster = default
         if a.audio_language is not None and (
             not a.audio
             or len(a.audio_language) != 3
@@ -197,6 +217,7 @@ def main():
             a.audio,
             sub,
             a.audio_language.lower() if a.audio_language else None,
+            poster,
         )
         return
     points = c.BOARDS if a.task == "boards" else [(a.frame, "still")]

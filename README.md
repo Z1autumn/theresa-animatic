@@ -1,12 +1,15 @@
 # 麻烦女友 · 特蕾西娅手书
 
-![白底无字封面。左边递包，中间鼓脸，右边选裙](assets/raw/jacket.png)
+[![白底无字封面。左边递包，中间鼓脸，右边选裙](assets/cover.jpg)](assets/cover.jpg)
+
+**[生图提示词](prompts/README.md) · [视频封面 JPG](assets/cover.jpg) · [封面原画 PNG](assets/raw/jacket.png) · [封面提示词](prompts/jacket.txt)**
 
 **黑白简笔版**　她先在左边拎起一条裙子。过了 32 帧，左边的身影淡下去，右边的她就穿着这条裙子出现了。这两个动作来自同一张画。整支《明日方舟》同人手书的线条和黑白配色也从这张画定下来。
 
 **29.6 秒 · 9 张底稿 · 14 个主画面 · 16 条双语字幕 · 888 帧**
 
 - [原画](assets/raw/)和[去噪稿](assets/strong/)各 10 张，包含九张正片底稿和一张封面。可以先看[选裙与试穿的双幅稿](assets/raw/dress.png)。
+- [11 份生图提示词](prompts/README.md)按画稿索引，注明参考图的顺序和用途。选裙图保留了[最初的构图要求](prompts/dress-base.txt)和[最后的表情修改](prompts/dress.txt)。
 - [制作笔记](docs/制作笔记.md) 记录了怎样减少碎发线、让试穿晚一拍出现，以及怎样把双拳留在字幕上方。
 - [画稿布局](docs/画稿布局.md) 列出每张画的尺寸和切分位置，另有一张独立的白底无字封面。
 - 仍在使用旧版 13 张底稿的项目，可查看[对应的代码与文档](https://github.com/Z1autumn/theresa-animatic/tree/791d748362aec00660829c99e722af30f121a086)。
@@ -28,7 +31,9 @@ python render.py film
 python render.py cover
 ```
 
-打开 `out/clean.mp4` 看 29.6 秒无声正片，`out/cover.jpg` 是白底无字封面。随仓库提供的两套画稿已经配好，无需下载去噪模型或调用生图服务。FFmpeg 默认由 imageio-ffmpeg 提供，也可用 `FFMPEG_EXE` 指定带 libx264 的本机版本。
+打开 `out/clean.mp4` 看 29.6 秒无声正片。默认把 [1600 × 900 的投稿 JPG](assets/cover.jpg) 嵌入 MP4 的封面字段，保留第一帧递包的画面。`python render.py cover` 可从原画另行生成 `out/cover.jpg`。随仓库提供的两套画稿已经配好，无需下载去噪模型或调用生图服务。FFmpeg 默认由 imageio-ffmpeg 提供，也可用 `FFMPEG_EXE` 指定带 libx264 的本机版本。
+
+需要换图时运行 `python render.py film --cover out/cover.jpg`。加 `--no-cover` 可关闭嵌入。播放器若只显示首帧，仍可在投稿时单独选择 JPG。
 
 | 操作 | 直接执行 | 可以看到什么 |
 | --- | --- | --- |
